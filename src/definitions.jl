@@ -36,15 +36,13 @@ struct FieldDefinition
     type::TypeDefinition
     dimensions::Vector{Length}
     size::LayoutSize
+    offset::LayoutSize
     description::String
 end
 
-# Fields stay in declaration order for constructors. A separate permutation describes
-# physical storage, allowing nested messages to use the calculated size and alignment.
 struct MessageDefinition
     type::TypeDefinition
     fields::Vector{FieldDefinition}
-    storage_order::Vector{Int}
     parameters::Vector{String}
     description::String
 end
@@ -233,7 +231,7 @@ end
 # Field specifications retain a type expression and optional documentation.
 # Resolve the element separately from its surrounding array shape, retaining arguments
 # so both printers can reproduce concrete and parameter-forwarding message references.
-function resolve_field(field::FieldSpec, path, types, parameters)
+function resolve_field(field::FieldSpec, path, types, parameters, previous_end)
 
     name = field.name
     context = join([path; name], ".")
@@ -253,6 +251,7 @@ function resolve_field(field::FieldSpec, path, types, parameters)
     # The shared table contains completed declarations only. A bare name is local, while
     # a dotted name starts at the root; a reference cannot silently hide a parameter.
     reference in parameters && invalid(context, "a length parameter is not a field type")
+
     if haskey(PRIMITIVES, reference)
 
         type = primitive_type(reference)
@@ -265,6 +264,7 @@ function resolve_field(field::FieldSpec, path, types, parameters)
         haskey(types, qualified) ||
             invalid(context, "type $reference is not previously defined")
         definition = types[qualified]
+
         if definition isa MessageDefinition
 
             expected = length(definition.parameters)
@@ -293,6 +293,7 @@ function resolve_field(field::FieldSpec, path, types, parameters)
     # Positive dimensions preserve element alignment. Matrix dimensions are currently
     # literal: SMatrix requires its total length in the Julia field type as well.
     dimensions = Length[]
+
     if !isnothing(dimensions_text)
 
         parts = split(dimensions_text, ',')
@@ -303,42 +304,40 @@ function resolve_field(field::FieldSpec, path, types, parameters)
             invalid(context, "matrix dimensions must be literal integers for now")
 
     end
+
     size = layout_expression(:*, type.size, dimensions...)
-    return FieldDefinition(name, type, dimensions, size, field.description)
+    offset = layout_expression(:round, previous_end, type.alignment)
+    return FieldDefinition(name, type, dimensions, size, offset, field.description)
 
 end
 
-# Resolve fields in declaration order and sort only by alignment. Positive length parameters do
-# not change alignment, so Julia and C++ can share one field order for all instantiations.
+# Each field starts at the next offset satisfying its own alignment. Round the
+# final size too, so the next element of an array starts correctly aligned.
 function resolve_message(specification::MessageSpec, path, types)
 
     name = specification.name
     context = join(path, ".")
     parameters = resolve_parameters(specification, path)
     isempty(specification.fields) && invalid(context, "empty messages are not supported")
+    size = 0
     fields = FieldDefinition[]
     names = Set{String}()
+
     for field in specification.fields
 
         key = unique_name!(names, field.name, context)
         key == name && invalid(context, "field name $key conflicts with its constructor")
         key in parameters && invalid(context, "field name $key conflicts with a parameter")
-        push!(fields, resolve_field(field, path, types, parameters))
+        resolved = resolve_field(field, path, types, parameters, size)
+        push!(fields, resolved)
+        size = layout_expression(:+, resolved.offset, resolved.size)
 
     end
-    order = sortperm(
-        eachindex(fields);
-        by = index -> (-fields[index].type.alignment, index),
-    )
 
-    # A field's size includes its own tail padding. With decreasing power-of-two
-    # alignments, the sum of prior field sizes is already aligned for the next field.
-    # Only the final message size needs rounding, including for arrays of this message.
     alignment = maximum(field.type.alignment for field in fields)
-    size = layout_expression(:+, (field.size for field in fields)...)
     size = layout_expression(:round, size, alignment)
     type = TypeDefinition(context, :message, size, alignment)
-    return MessageDefinition(type, fields, order, parameters, specification.description)
+    return MessageDefinition(type, fields, parameters, specification.description)
 
 end
 

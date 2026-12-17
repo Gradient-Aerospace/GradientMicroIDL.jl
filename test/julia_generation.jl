@@ -37,7 +37,7 @@ end
             @test isbitstype(gnss.GNSSPositionMeasurement)
             @test isbitstype(root.GNC.Navigation.NavInputs)
 
-            # Equal-alignment fields retain YAML order. Both constructors convert ordinary
+            # Fields retain YAML order. Both constructors convert ordinary
             # integers to the declared widths.
             timestamp = gnss.GNSSTimestamp(2, 30)
             keyword_timestamp = gnss.GNSSTimestamp(; weeks = 2, milliseconds = 30)
@@ -60,7 +60,7 @@ end
             @test measurement.position_covariance_ecef === covariance
 
             # Navigation combines messages from sibling namespaces. This also checks
-            # positional construction when equal-alignment messages retain YAML order.
+            # positional construction of nested messages.
             local_time = root.Common.LocalTimeStamp(123)
             barometer = root.Sensors.Barometer.BarometerMeasurement(
                 local_time,
@@ -79,9 +79,8 @@ end
 
 @testset "Field layout" begin
 
-    # The nine-byte array is larger than a UInt64 but needs less alignment. This fixture
-    # distinguishes alignment-first ordering from size-first ordering. The two UInt64
-    # fields tie in both measures, so their original order must be preserved.
+    # Placing a nine-byte array before a UInt64 forces the generator to account for
+    # padding between fields while preserving the declared order.
     definitions = OrderedDict(
         "enums" => OrderedDict(
             "Status" => OrderedDict(
@@ -117,17 +116,16 @@ end
         filename = GradientMicroIDL.generate_julia(definitions, directory, "Layout")
         load_generated(filename) do root
 
-            # Storage occupies 8 + 8 + 24 + 9 = 49 bytes before trailing padding rounds
-            # the size up to 56. These offsets check the actual layout of the Julia type.
+            # Seven bytes of padding separate the byte array and the first UInt64.
             packet_type = root.Packet
-            @test fieldnames(packet_type) == (:first, :second, :matrix, :bytes)
-            @test [fieldoffset(packet_type, index) for index in 1:4] == [0, 8, 16, 40]
+            @test fieldnames(packet_type) == (:bytes, :first, :second, :matrix)
+            @test [fieldoffset(packet_type, index) for index in 1:4] == [0, 16, 24, 32]
             @test sizeof(packet_type) == 56
             @test Base.datatype_alignment(packet_type) == 8
             @test isbitstype(packet_type)
             @test isdefined(root, :Empty)
 
-            # Different values for the tied fields expose any constructor argument swap.
+            # Different values for the two UInt64 fields expose any constructor argument swap.
             # The rectangular matrix makes its column-major element order easy to inspect.
             bytes = SVector{9, UInt8}(1:9)
             matrix = SMatrix{2, 3, Float32}(1:6)
@@ -144,7 +142,11 @@ end
             @test packet.matrix[2, 3] == 6
             @test Tuple(packet.matrix) == Tuple(Float32.(1:6))
 
-            # Arrays of messages must include each element's trailing padding. Two
+            # A reader can reconstruct the message from its fields in storage order.
+            fields = ntuple(i -> getfield(packet, i), fieldcount(packet_type))
+            @test packet_type(fields...) === packet
+
+            # The container needs trailing padding for its own alignment. Two
             # 56-byte packets plus two enum bytes round up to a 120-byte container.
             @test fieldtype(root.Container, :packets) == SVector{2, packet_type}
             @test fieldtype(root.Container, :status) == SVector{2, root.Status.T}

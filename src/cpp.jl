@@ -1,6 +1,6 @@
-# C++ uses the same resolved types and storage permutation as the Julia printer. One
-# header holds the complete tree, so prior definitions are available without circular
-# includes between parent and child namespaces.
+# C++ uses the same resolved fields as the Julia printer. One header holds the
+# complete tree, so prior definitions are available without circular includes between
+# parent and child namespaces.
 
 # Fixed-width integer names make the storage contract explicit. char is an unsigned byte,
 # matching Julia generation, rather than C++'s implementation-dependent plain char.
@@ -48,7 +48,7 @@ function print_cpp_description(io, text, indent)
     isempty(text) && return
     println(io, indent, "/**")
     for line in split(replace(text, "*/" => "* /"), '\n')
-        println(io, indent, " * ", line)
+        println(io, indent, rstrip(" * " * line))
     end
     println(io, indent, " */")
 
@@ -133,6 +133,7 @@ function print_cpp_constructor(io, message, indent)
     name = last(split(message.type.name, '.'))
     fields = message.fields
     println(io, indent, "// Value-initialize fields when no arguments are supplied.")
+
     if isempty(message.parameters)
 
         println(io, indent, "$name() = default;\n")
@@ -146,8 +147,9 @@ function print_cpp_constructor(io, message, indent)
         println(io, indent, "}\n")
 
     end
-    println(io, indent, "// Arguments use input order; initializers use storage order.")
+
     println(io, indent, "explicit $name(")
+
     for (index, field) in enumerate(fields)
 
         type = cpp_type(field.type)
@@ -164,21 +166,24 @@ function print_cpp_constructor(io, message, indent)
         println(io, indent, "    $parameter$comma")
 
     end
+
     println(io, indent, ")")
 
     # Built-in arrays cannot be copied in a member initializer. Initialize their storage
     # first, then copy elements in the body. Nested messages have a default constructor.
-    for (position, index) in enumerate(message.storage_order)
 
-        field = fields[index]
+    for (position, field) in enumerate(fields)
+
         argument = isempty(field.dimensions) ? field.name : ""
         prefix = position == 1 ? ": " : "  "
         comma = position == length(fields) ? "" : ","
         println(io, indent, "    $prefix$(field.name){$argument}$comma")
 
     end
+
     println(io, indent, "{")
     isempty(message.parameters) || print_cpp_layout(io, message, indent * "    ")
+
     for field in fields
 
         isempty(field.dimensions) && continue
@@ -190,6 +195,7 @@ function print_cpp_constructor(io, message, indent)
         )
 
     end
+
     println(io, indent, "}\n")
 
 end
@@ -239,22 +245,18 @@ function print_cpp_layout(io, message, indent)
     println(io, indent, "static_assert(sizeof($name) == $(cpp_size(message.type.size)));")
     println(io, indent, "static_assert(alignof($name) == $(message.type.alignment));")
 
-    # Decreasing alignment removes inter-field padding. Each field size already includes
-    # any tail padding inside a nested message, so offsets are simply cumulative sizes.
-    offset = 0
-    for index in message.storage_order
+    for field in message.fields
 
-        field = message.fields[index]
-        assertion = "static_assert(offsetof($name, $(field.name)) == $(cpp_size(offset)));"
-        println(io, indent, assertion)
-        offset = layout_expression(:+, offset, field.size)
+        offset = cpp_size(field.offset)
+        println(io, indent, "static_assert(offsetof($name, $(field.name)) == $offset);")
 
     end
+
     println(io)
 
 end
 
-# Store all members inline, using the parser's layout order. Methods and constructors do
+# Store all members inline, in declaration order. Methods and constructors do
 # not add storage, and default member initializers make default construction deterministic
 # for field values (padding bytes remain unspecified).
 function print_cpp_message(io, message, indent)
@@ -262,13 +264,16 @@ function print_cpp_message(io, message, indent)
     name = last(split(message.type.name, '.'))
     member_indent = indent * "    "
     print_cpp_description(io, message.description, indent)
+
     if !isempty(message.parameters)
 
         parameters = join(["::std::int64_t $name" for name in message.parameters], ", ")
         println(io, indent, "template <$parameters>")
 
     end
+
     println(io, indent, "struct $name {\n")
+
     for parameter in message.parameters
 
         condition = "$parameter > 0 && $parameter <= $(typemax(Int))"
@@ -277,6 +282,7 @@ function print_cpp_message(io, message, indent)
         println(io, member_indent, ");")
 
     end
+
     for field in message.fields
 
         has_eigen_view(field) || continue
@@ -288,10 +294,9 @@ function print_cpp_message(io, message, indent)
         println(io, member_indent, ");")
 
     end
-    println(io, member_indent, "// Decreasing alignment; declaration order breaks ties.")
-    for index in message.storage_order
 
-        field = message.fields[index]
+    for field in message.fields
+
         type = cpp_type(field.type)
         count = cpp_size(layout_expression(:*, field.dimensions...))
         shape = isempty(field.dimensions) ? "" : "[$count]"
@@ -299,6 +304,7 @@ function print_cpp_message(io, message, indent)
         println(io, member_indent, "$type $(field.name)$shape{};")
 
     end
+
     println(io)
     print_cpp_constructor(io, message, member_indent)
     for field in message.fields

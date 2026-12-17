@@ -178,15 +178,10 @@ function print_inferred_constructor(io, definition, arguments, name)
 
 end
 
-# A message has two orders: physical fields for layout and declared arguments for callers.
-# Print both constructors here so they cannot accidentally disagree about that mapping.
 function print_message(io, definition)
 
-    # These lists refer to the same fields but serve different sides of the constructor:
-    # arguments is its public interface, and stored is the order passed to new.
     name = last(split(definition.type.name, '.'))
     arguments = [field.name for field in definition.fields]
-    stored = [definition.fields[index].name for index in definition.storage_order]
     parameters = definition.parameters
     suffix = isempty(parameters) ? "" : "{" * join(parameters, ", ") * "}"
     constructor = name * suffix
@@ -197,36 +192,36 @@ function print_message(io, definition)
     if !isempty(definition.description) || documented_fields
         print_julia_description(io, definition.description, "")
     end
-    println(io, "struct $constructor\n")
-    println(io, "    # Decreasing alignment; declaration order breaks ties.")
-    for index in definition.storage_order
-        field = definition.fields[index]
+    println(io, "struct $constructor")
+    isempty(parameters) || println(io)
+    for field in definition.fields
         isempty(field.description) || print_julia_description(io, field.description, "    ")
         println(io, "    $(field.name)::$(julia_type(field))")
     end
 
-    # An inner constructor prevents Julia from adding a physical-order constructor.
-    # new converts each argument to its declared field type after the arguments reorder.
-    println(io)
-    println(io, "    # Positional arguments follow the declaration order in the input.")
-    print_arguments(
-        io,
-        "    function $constructor(",
-        arguments,
-        "    ";
-        suffix = where_clause,
-    )
-    for parameter in parameters
+    # Julia supplies field-order constructors for ordinary messages. Only
+    # parameterized messages need length checks and inference.
+    has_inferred = false
 
-        condition = "$parameter isa Base.Int64 && 0 < $parameter <= Base.typemax(Base.Int)"
-        message = "$parameter must be a positive Int64 length"
-        print_constructor_error_if(io, "!($condition)", message)
+    if !isempty(parameters)
+
+        println(io)
+        print_arguments(io, "    function $constructor(", arguments, "    "; suffix = where_clause)
+
+        for parameter in parameters
+
+            condition = "$parameter isa Base.Int64 && 0 < $parameter <= Base.typemax(Base.Int)"
+            message = "$parameter must be a positive Int64 length"
+            print_constructor_error_if(io, "!($condition)", message)
+
+        end
+
+        print_arguments(io, "        return new$suffix(", arguments, "        ")
+        println(io, "    end\n")
+        has_inferred = print_inferred_constructor(io, definition, arguments, name)
 
     end
-    print_arguments(io, "        return new$suffix(", stored, "        ")
-    println(io, "    end\n")
-    has_inferred = !isempty(parameters) &&
-        print_inferred_constructor(io, definition, arguments, name)
+
     println(io, "end\n")
 
     # Delegating keyword construction keeps its conversions identical to the positional
@@ -235,6 +230,7 @@ function print_message(io, definition)
     print_arguments(io, "function $constructor(; ", arguments, ""; suffix = where_clause)
     print_arguments(io, "    return $constructor(", arguments, "    ")
     println(io, "end\n")
+
     if has_inferred
 
         println(io, "# Unparameterized keywords use the same inferred positional path.")

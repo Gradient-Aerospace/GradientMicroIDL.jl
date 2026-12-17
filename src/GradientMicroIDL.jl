@@ -17,8 +17,8 @@ include("cpp.jl")
     generate_julia(input_file::AbstractString, out_dir, module_name)
 
 Generates Julia messages and returns the absolute root module path,
-`out_dir/module_name/module_name.jl`. Message descriptions become docstrings. Constructors
-use declaration order, while storage uses decreasing alignment with declaration-order ties.
+`out_dir/module_name/module_name.jl`. Message descriptions become docstrings. Fields and
+positional constructor arguments follow declaration order.
 Generated code requires EnumX and StaticArrays.
 
 Dictionary input is converted to a `NamespaceSpec`. File input uses `load_specification`;
