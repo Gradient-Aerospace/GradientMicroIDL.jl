@@ -2,12 +2,14 @@ module GradientMicroIDL
 
 export FieldSpec, ParameterSpec, EnumSpec, MessageSpec, NamespaceSpec, IncludeSpec
 export load_specification, generate_julia, generate_cpp
+export FieldOrderSuggestion, suggest_field_order
 
 # Specification objects are the public model. Dictionaries and optional file readers
-# feed that model; resolution and layout records remain private to code generation.
+# feed that model; resolution and layout records remain private to the package.
 include("specifications.jl")
 include("loading.jl")
 include("definitions.jl")
+include("field_order.jl")
 include("julia.jl")
 include("cpp.jl")
 
