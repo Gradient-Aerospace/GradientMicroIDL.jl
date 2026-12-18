@@ -477,6 +477,39 @@ Julia uses `Base.@kwdef` to provide keyword constructors. All fields are require
 
 C++ structs have a zero-initializing default constructor and an explicit value constructor. Primitive and enum arguments are passed by value, message arguments by const reference, and array arguments by const reference to a built-in array of the required length. Arrays are copied into the struct's own storage. Constructors do not accept Eigen expressions directly. Zero initialization applies recursively to fields, including enums whose zero value may not have a named enumerator; padding bytes are unspecified.
 
+### Finding unnecessary padding
+
+We can check an entire set of definitions, including files it includes, without generating code or editing the input. For example, a project that checks message sizes in CI could use the following.
+
+```julia
+using GradientMicroIDL
+import YAML
+
+suggestions = suggest_field_order("Messages.yaml", "Messages")
+for suggestion in suggestions
+    @warn "Consider reordering message fields" suggestion
+end
+
+# Throw an error if there are suggestions for messages with known size.
+if any(s -> !ismissing(s.current_size), suggestions)
+    error("Some messages could use less storage.")
+end
+```
+
+That might produce output like the following:
+
+```
+┌ Warning: Consider reordering message fields
+│   suggestion =
+│    Messages.Packet (24 → 16 bytes)
+│    Suggested order: timestamp, values, enabled
+└ @ Main none:7
+```
+
+The result is a `Vector{FieldOrderSuggestion}`. Each suggestion gives the fully qualified `message` name, the `current_size` and `suggested_size` in bytes, and a `suggested_order` for the field names. Fields with equal alignment keep their relative order. Each comparison assumes that nested messages keep their current layouts.
+
+If a message's size depends on a length parameter, both sizes are `missing`. We can still suggest an order that minimizes padding for every length, but the original order may be just as compact for some or even all lengths. The example above warns about these suggestions and fails only for known savings. A project that wants to review every suggestion can use `!isempty(suggestions)` instead.
+
 ### Eigen views
 
 Numeric array fields have mutable and const `<field>_eigen()` methods, as in the opening example. These return `Eigen::Map` views over the existing storage, add no fields, and use unaligned maps. Vectors map to column vectors. Matrices preserve their declared shape and column-major order; a single-row matrix uses Eigen's required `RowMajor` option, which gives the same element order for that shape. Character, enum, and message arrays do not have Eigen accessors.
