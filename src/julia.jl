@@ -161,7 +161,7 @@ function print_inferred_constructor(io, definition, arguments, name)
 
     sources = inference_sources(definition)
     parameters = definition.parameters
-    all(parameter -> !isempty(sources[parameter]), parameters) || return false
+    all(parameter -> !isempty(sources[parameter]), parameters) || return nothing
     println(io, "    # Infer lengths from vector fields and concrete nested messages.")
     print_arguments(io, "    function $name(", arguments, "    ")
     for parameter in parameters
@@ -174,75 +174,52 @@ function print_inferred_constructor(io, definition, arguments, name)
     suffix = "{" * join(parameters, ", ") * "}"
     print_arguments(io, "        return $name$suffix(", arguments, "        ")
     println(io, "    end\n")
-    return true
+    return nothing
 
 end
 
-# A message has two orders: physical fields for layout and declared arguments for callers.
-# Print both constructors here so they cannot accidentally disagree about that mapping.
 function print_message(io, definition)
 
-    # These lists refer to the same fields but serve different sides of the constructor:
-    # arguments is its public interface, and stored is the order passed to new.
     name = last(split(definition.type.name, '.'))
-    arguments = [field.name for field in definition.fields]
-    stored = [definition.fields[index].name for index in definition.storage_order]
     parameters = definition.parameters
     suffix = isempty(parameters) ? "" : "{" * join(parameters, ", ") * "}"
     constructor = name * suffix
-    where_clause = isempty(parameters) ? "" : " where " * suffix
 
     # A type docstring also lets Julia register docstrings attached to individual fields.
     documented_fields = any(field -> !isempty(field.description), definition.fields)
     if !isempty(definition.description) || documented_fields
         print_julia_description(io, definition.description, "")
     end
-    println(io, "struct $constructor\n")
-    println(io, "    # Decreasing alignment; declaration order breaks ties.")
-    for index in definition.storage_order
-        field = definition.fields[index]
+    println(io, "Base.@kwdef struct $constructor")
+    isempty(parameters) || println(io)
+    for field in definition.fields
         isempty(field.description) || print_julia_description(io, field.description, "    ")
         println(io, "    $(field.name)::$(julia_type(field))")
     end
 
-    # An inner constructor prevents Julia from adding a physical-order constructor.
-    # new converts each argument to its declared field type after the arguments reorder.
-    println(io)
-    println(io, "    # Positional arguments follow the declaration order in the input.")
-    print_arguments(
-        io,
-        "    function $constructor(",
-        arguments,
-        "    ";
-        suffix = where_clause,
-    )
-    for parameter in parameters
+    # Julia supplies field-order constructors for ordinary messages. Only
+    # parameterized messages need length checks and inference.
+    if !isempty(parameters)
 
-        condition = "$parameter isa Base.Int64 && 0 < $parameter <= Base.typemax(Base.Int)"
-        message = "$parameter must be a positive Int64 length"
-        print_constructor_error_if(io, "!($condition)", message)
+        arguments = [field.name for field in definition.fields]
+        println(io)
+        print_arguments(io, "    function $constructor(", arguments, "    "; suffix = " where $suffix")
 
-    end
-    print_arguments(io, "        return new$suffix(", stored, "        ")
-    println(io, "    end\n")
-    has_inferred = !isempty(parameters) &&
+        for parameter in parameters
+
+            condition = "$parameter isa Base.Int64 && 0 < $parameter <= Base.typemax(Base.Int)"
+            message = "$parameter must be a positive Int64 length"
+            print_constructor_error_if(io, "!($condition)", message)
+
+        end
+
+        print_arguments(io, "        return new$suffix(", arguments, "        ")
+        println(io, "    end\n")
         print_inferred_constructor(io, definition, arguments, name)
-    println(io, "end\n")
-
-    # Delegating keyword construction keeps its conversions identical to the positional
-    # constructor, rather than emitting a second independent field-initialization path.
-    println(io, "# Keyword arguments use the positional constructor's conversions.")
-    print_arguments(io, "function $constructor(; ", arguments, ""; suffix = where_clause)
-    print_arguments(io, "    return $constructor(", arguments, "    ")
-    println(io, "end\n")
-    if has_inferred
-
-        println(io, "# Unparameterized keywords use the same inferred positional path.")
-        print_arguments(io, "function $name(; ", arguments, "")
-        print_arguments(io, "    return $name(", arguments, "    ")
-        println(io, "end\n")
 
     end
+
+    println(io, "end\n")
 
 end
 

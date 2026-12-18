@@ -1,5 +1,5 @@
 # Public specifications describe declarations, not resolved layouts. Ordered vectors are
-# intentional: constructor arguments and equal-alignment fields follow declaration order.
+# intentional: constructor arguments and fields follow declaration order.
 
 """
     FieldSpec(name, type; description = "")
@@ -33,8 +33,8 @@ ParameterSpec(name::AbstractString; type::AbstractString = "int64") =
 """
     MessageSpec(name; fields, parameters = ParameterSpec[], description = "")
 
-Describes a message with ordered `FieldSpec` and `ParameterSpec` vectors. Constructors
-follow field order even when storage is rearranged. Generation validates names, type
+Describes a message with ordered `FieldSpec` and `ParameterSpec` vectors. Fields and
+positional arguments follow declaration order. Generation validates names, type
 references, and parameter usage for specifications created directly in Julia as well.
 """
 struct MessageSpec

@@ -32,7 +32,7 @@ const EXAMPLE = joinpath(@__DIR__, "..", "examples", "messages.yaml")
         )
 
         # Earlier namespaces must appear before the types that consume them. The timestamp
-        # fields retain YAML order because both members have the same alignment.
+        # fields follow their declaration order.
         common = first(findfirst("namespace Common {", source))
         sensors = first(findfirst("namespace Sensors {", source))
         navigation = first(findfirst("namespace Navigation {", source))
@@ -134,24 +134,25 @@ end
         @test !occursin("statuses_eigen", source)
         @test occursin("namespace Empty {", source)
 
-        # Layout follows alignment, with YAML order breaking ties regardless of size. Check
-        # the entire field sequence so a change cannot silently reorder the plain storage.
+        # The first field requires padding before the counter. Both the declarations
+        # and the generated offset checks should reflect that choice of field order.
         members = filter(split(source, '\n')) do line
             occursin(r"^\s+(?:::Shapes::|::std::|float |double ).*\{\};$", line)
         end
         @test strip.(members) == [
             "::std::uint8_t code{};",
-            "::std::uint64_t counter{};",
-            "double row[3]{};",
-            "::Shapes::Signed statuses[2]{};",
-            "float matrix[6]{};",
-            "::std::int16_t column[3]{};",
             "::std::uint8_t bytes[9]{};",
+            "::std::uint64_t counter{};",
+            "float matrix[6]{};",
+            "double row[3]{};",
+            "::std::int16_t column[3]{};",
             "::Shapes::Item items[2]{};",
+            "::Shapes::Signed statuses[2]{};",
         ]
         @test occursin("static_assert(sizeof(Packet) == 96);", source)
         @test occursin("static_assert(alignof(Packet) == 8);", source)
-        @test occursin("static_assert(offsetof(Packet, bytes) == 78);", source)
+        @test occursin("static_assert(offsetof(Packet, bytes) == 0);", source)
+        @test occursin("static_assert(offsetof(Packet, counter) == 16);", source)
         @test occursin("static_assert(::std::is_standard_layout_v<Packet>);", source)
         @test occursin("static_assert(::std::is_trivially_copyable_v<Packet>);", source)
 
