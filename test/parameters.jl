@@ -40,7 +40,8 @@ function check_parameters(root, library)
         )
         @test motor.tag === UInt8(7)
         @test motor.scale === 3.0
-        @test fieldnames(Motor{1}) == fieldnames(Motor{4}) == (:scale, :values, :tag)
+        @test fieldnames(Motor{1}) == fieldnames(Motor{4}) == (:tag, :scale, :values)
+        @test Motor{2}(ntuple(i -> getfield(motor, i), 3)...) === motor
         @test fieldtype(Controller{4, 3}, :motors) == SVector{3, Motor{4}}
         @test fieldtype(Controller{4, 3}, :matrix) == SMatrix{1, 2, Motor{4}, 2}
         @test fieldtype(Controller{4, 3}, :backup) == Motor{2}
