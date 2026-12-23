@@ -477,6 +477,39 @@ Julia uses `Base.@kwdef` to provide keyword constructors. All fields are require
 
 C++ structs have a zero-initializing default constructor and an explicit value constructor. Primitive and enum arguments are passed by value, message arguments by const reference, and array arguments by const reference to a built-in array of the required length. Arrays are copied into the struct's own storage. Constructors do not accept Eigen expressions directly. Zero initialization applies recursively to fields, including enums whose zero value may not have a named enumerator; padding bytes are unspecified.
 
+### Finding unnecessary padding
+
+We can check an entire set of definitions, including files it includes, without generating code or editing the input. For example, a project that checks message sizes in CI could use the following.
+
+```julia
+using GradientMicroIDL
+import YAML
+
+suggestions = suggest_field_order("Messages.yaml", "Messages")
+for suggestion in suggestions
+    @warn "Consider reordering message fields" suggestion
+end
+
+# Throw an error if there are suggestions for messages with known size.
+if any(s -> !ismissing(s.current_size), suggestions)
+    error("Some messages could use less storage.")
+end
+```
+
+That might produce output like the following:
+
+```
+┌ Warning: Consider reordering message fields
+│   suggestion =
+│    Messages.Packet (24 → 16 bytes)
+│    Suggested order: timestamp, values, enabled
+└ @ Main none:7
+```
+
+The result is a `Vector{FieldOrderSuggestion}`. Each suggestion gives the fully qualified `message` name, the `current_size` and `suggested_size` in bytes, and a `suggested_order` for the field names. Fields with equal alignment keep their relative order. Each comparison assumes that nested messages keep their current layouts.
+
+If a message's size depends on a length parameter, both sizes are `missing`. We can still suggest an order that minimizes padding for every length, but the original order may be just as compact for some or even all lengths. The example above warns about these suggestions and fails only for known savings. A project that wants to review every suggestion can use `!isempty(suggestions)` instead.
+
 ### Eigen views
 
 Numeric array fields have mutable and const `<field>_eigen()` methods, as in the opening example. These return `Eigen::Map` views over the existing storage, add no fields, and use unaligned maps. Vectors map to column vectors. Matrices preserve their declared shape and column-major order; a single-row matrix uses Eigen's required `RowMajor` option, which gives the same element order for that shape. Character, enum, and message arrays do not have Eigen accessors.
@@ -485,7 +518,7 @@ A view borrows the message storage and must not outlive it. Accessors reject tem
 
 ### Layout checks and interface limits
 
-Generated C++ contains checks for sizes, alignments, field offsets, standard layout, and trivial copyability. Expected layouts come from the Julia host used for generation. For ordinary messages, these checks run when the header is compiled. For templates, checks requiring a complete type are in constructor bodies and run when those constructors are instantiated; positive-length and Eigen-length checks are in the class definition. Merely declaring a pointer to an uninstantiated template does not check its layout.
+Generated C++ contains checks for sizes, alignments, field offsets, standard layout, and trivial copyability. Expected layouts come from the Julia host used for generation. For ordinary messages, these checks run when the header is compiled. For templates, both constructors use the same private compile-time layout check. It runs when either constructor is instantiated. Positive-length and Eigen-length checks are in the class definition. Merely declaring a pointer to an uninstantiated template does not check its layout.
 
 The tests independently compare the C++ compiler's layout with actual generated Julia types and exercise pointer-based calls. They also check by-value returns for small integer structs, floating-point structs, and a large nested message in the macOS/Clang and Linux/GCC CI jobs. Julia callers specify the generated message type as the `ccall` return type; Julia handles the native return convention. Passing message arguments by value is not yet tested. The intended interface assumes matching native layouts, little-endian storage, and matching floating-point representations. This is not a portable binary format; there is no byte swapping or serialization. Return conventions are platform-specific, so these tests do not establish by-value compatibility on other platforms, such as Windows.
 

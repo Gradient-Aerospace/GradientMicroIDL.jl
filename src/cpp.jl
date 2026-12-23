@@ -28,11 +28,11 @@ end
 
 # Layout expressions come exclusively from the shared parser. C++ uses integer division
 # for rounding up; no user-supplied expression is copied into the generated source.
-function cpp_size(value)
+function cpp_size(value, render_term = cpp_size)
 
     value isa Expr || return string(value)
     operation = value.args[1]
-    terms = cpp_size.(value.args[2:end])
+    terms = render_term.(value.args[2:end])
     if operation == :round
         value, alignment = terms
         return "((($value + $alignment - 1) / $alignment) * $alignment)"
@@ -140,10 +140,8 @@ function print_cpp_constructor(io, message, indent)
 
     else
 
-        # A class is complete inside its constructor body. Template layout checks cannot
-        # use sizeof/offsetof directly in the still-incomplete class declaration.
         println(io, indent, "$name() {")
-        print_cpp_layout(io, message, indent * "    ")
+        println(io, indent, "    static_assert(_check_layout());")
         println(io, indent, "}\n")
 
     end
@@ -182,7 +180,7 @@ function print_cpp_constructor(io, message, indent)
     end
 
     println(io, indent, "{")
-    isempty(message.parameters) || print_cpp_layout(io, message, indent * "    ")
+    isempty(message.parameters) || println(io, indent, "    static_assert(_check_layout());")
 
     for field in fields
 
@@ -239,15 +237,42 @@ end
 # generation. The compiled tests also compare C++ layout with actual loaded Julia types.
 function print_cpp_layout(io, message, indent)
 
+    # Each symbolic offset refers to the previous offset's expression. Cache by
+    # identity so looking up that expression doesn't hash the entire chain again.
+    names = IdDict{Expr, String}()
+
+    function layout_term(value)
+
+        value isa Expr || return string(value)
+
+        return get!(names, value) do
+
+            expression = cpp_size(value, layout_term)
+            local_name = "_layout_$(length(names) + 1)"
+            println(io, indent, "constexpr ::std::size_t $local_name = $expression;")
+            return local_name
+
+        end
+
+    end
+
+    # Visit offsets in declaration order so each lookup can reuse the preceding
+    # result. Starting with the total size would recurse through every field.
+    if !isempty(message.parameters)
+        for field in message.fields
+            layout_term(field.offset)
+        end
+    end
+
     name = last(split(message.type.name, '.'))
     println(io, indent, "static_assert(::std::is_standard_layout_v<$name>);")
     println(io, indent, "static_assert(::std::is_trivially_copyable_v<$name>);")
-    println(io, indent, "static_assert(sizeof($name) == $(cpp_size(message.type.size)));")
+    println(io, indent, "static_assert(sizeof($name) == $(layout_term(message.type.size)));")
     println(io, indent, "static_assert(alignof($name) == $(message.type.alignment));")
 
     for field in message.fields
 
-        offset = cpp_size(field.offset)
+        offset = layout_term(field.offset)
         println(io, indent, "static_assert(offsetof($name, $(field.name)) == $offset);")
 
     end
@@ -310,6 +335,22 @@ function print_cpp_message(io, message, indent)
     for field in message.fields
         has_eigen_view(field) && print_cpp_view(io, field, member_indent)
     end
+
+    # A member function body sees the complete class. Both constructors instantiate
+    # the same check at compile time. IDL names start with a letter, so internal
+    # member and local names starting with underscore + lowercase cannot collide.
+    # Avoid double underscores, underscore + uppercase and global underscore names,
+    # which C++ reserves for the implementation.
+    if !isempty(message.parameters)
+
+        println(io, indent, "private:")
+        println(io, member_indent, "static constexpr bool _check_layout() {")
+        print_cpp_layout(io, message, member_indent * "    ")
+        println(io, member_indent, "    return true;")
+        println(io, member_indent, "}")
+
+    end
+
     println(io, indent, "};\n")
     isempty(message.parameters) && print_cpp_layout(io, message, indent)
 

@@ -22,6 +22,11 @@ function write_layout_probe(filename, types)
 
         println(io, "#include \"Interop/Interop.hpp\"")
         println(io, "#include \"MyMessages/MyMessages.hpp\"\n")
+
+        # Instantiate the constructors too. sizeof alone skips their layout checks.
+        println(io, "::Interop::WidePacket<4> padded;")
+        println(io, "::Interop::WidePacket<8> aligned;")
+
         println(io, "extern \"C\" std::size_t layout_value(")
         println(io, "    std::size_t type, std::size_t property")
         println(io, ") {")
@@ -191,6 +196,8 @@ function test_compiled(root, example, directory, compiler, eigen)
         "::Interop::Scalars" => root.Scalars,
         "::Interop::Child" => root.Child,
         "::Interop::Packet" => root.Packet,
+        "::Interop::WidePacket<4>" => root.WidePacket{4},
+        "::Interop::WidePacket<8>" => root.WidePacket{8},
     ]
     probe = joinpath(directory, "layout.cpp")
     write_layout_probe(probe, types)
@@ -199,6 +206,13 @@ function test_compiled(root, example, directory, compiler, eigen)
     # Eigen as a system include so its internal warnings do not obscure our own diagnostics.
     command = `$compiler -std=c++17 -O2 -Wall -Wextra -pedantic-errors`
     command = `$command -I $directory -isystem $eigen`
+
+    # Some Clang versions default to a higher limit. Reproduce the original
+    # compiler failure on those versions too. GCC has no equivalent option.
+    if occursin("clang", lowercase(read(`$compiler --version`, String)))
+        command = `$command -fbracket-depth=256`
+    end
+
     flags = Sys.isapple() ? ["-dynamiclib", "-fPIC"] : ["-shared", "-fPIC"]
     binary = joinpath(directory, "interop.$dlext")
     source = joinpath(CPP_DIR, "interop.cpp")
@@ -273,6 +287,18 @@ end
         dicttype = OrderedDict{Any, Any},
     )
     definitions["enums"]["Unsigned"]["values"]["maximum"] = typemax(UInt64)
+
+    # Inlining all the offsets after a symbolic length used to exceed Clang's
+    # 256-level bracket limit. Exercise the same layout with and without padding.
+    fields = OrderedDict("label" => "char[N]")
+    for i in 1:70
+        fields["value$i"] = "float64"
+    end
+    definitions["messages"]["WidePacket"] = OrderedDict(
+        "parameters" => OrderedDict("N" => "int64"),
+        "fields" => fields,
+    )
+
     mktempdir() do directory
 
         julia_file = GradientMicroIDL.generate_julia(definitions, directory, "Interop")
