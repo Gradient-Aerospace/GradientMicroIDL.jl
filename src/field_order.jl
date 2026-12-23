@@ -20,7 +20,7 @@ function Base.show(io::IO, ::MIME"text/plain", suggestion::FieldOrderSuggestion)
 
     print(io, suggestion.message)
     if ismissing(suggestion.current_size)
-        println(io, " (savings depend on length parameters)")
+        println(io, " (possible savings depend on length parameters)")
     else
         println(io, " (", suggestion.current_size, " → ", suggestion.suggested_size, " bytes)")
     end
@@ -106,8 +106,8 @@ end
     suggest_field_order(input_file::AbstractString, name)
 
 Suggests field orders that minimize message padding without changing the definitions.
-`name` is the root namespace used for generation. Inputs, includes and validation
-follow `generate_julia`, including `ArgumentError` for invalid definitions.
+`name` is the root namespace used for generation. Inputs and includes follow
+`generate_julia`. Invalid message definitions raise an `ArgumentError`.
 
 Returns a `Vector{FieldOrderSuggestion}`, empty when there are no suggestions.
 Each suggestion considers one message with its nested types left unchanged.

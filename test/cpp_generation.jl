@@ -160,6 +160,28 @@ end
 
 end
 
+@testset "Long chains of symbolic offsets" begin
+
+    # Computing the total size first used to overflow Julia's stack. The compiled
+    # interoperability test exercises the C++ side with a smaller message.
+    fields = OrderedDict("label" => "char[N]")
+    for i in 1:4000
+        fields["value$i"] = "float64"
+    end
+    packet = OrderedDict("parameters" => OrderedDict("N" => "int64"), "fields" => fields)
+    definitions = OrderedDict("messages" => OrderedDict("Packet" => packet))
+
+    mktempdir() do directory
+
+        header = GradientMicroIDL.generate_cpp(definitions, directory, "Large")
+        source = read(header, String)
+        @test occursin("static_assert(offsetof(Packet, value4000) ==", source)
+        @test occursin("static_assert(sizeof(Packet) ==", source)
+
+    end
+
+end
+
 @testset "C++ validation and includes" begin
 
     # Accessors must not hide existing fields or be mistaken for constructors. These

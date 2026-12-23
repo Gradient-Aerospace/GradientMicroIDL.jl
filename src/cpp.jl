@@ -237,10 +237,9 @@ end
 # generation. The compiled tests also compare C++ layout with actual loaded Julia types.
 function print_cpp_layout(io, message, indent)
 
-    # A symbolic offset includes the previous offset, its field size and any padding.
-    # Name each operation once so even nested messages have shallow C++ expressions.
-    # Literal offsets and sizes still go straight into the assertions.
-    names = Dict{Expr, String}()
+    # Each symbolic offset refers to the previous offset's expression. Cache by
+    # identity so looking up that expression doesn't hash the entire chain again.
+    names = IdDict{Expr, String}()
 
     function layout_term(value)
 
@@ -255,6 +254,14 @@ function print_cpp_layout(io, message, indent)
 
         end
 
+    end
+
+    # Visit offsets in declaration order so each lookup can reuse the preceding
+    # result. Starting with the total size would recurse through every field.
+    if !isempty(message.parameters)
+        for field in message.fields
+            layout_term(field.offset)
+        end
     end
 
     name = last(split(message.type.name, '.'))

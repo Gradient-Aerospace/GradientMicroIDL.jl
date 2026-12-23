@@ -7,9 +7,8 @@
 
 using namespace Interop;
 
-// Return a fixture through C++'s value constructor. Its argument order differs from storage
-// order, and the local arrays cease to exist on return, so the result must own its
-// elements.
+// Return a fixture through C++'s value constructor. The local arrays cease to
+// exist on return, so the resulting message must own its elements.
 static Packet make_packet() {
 
     const Scalars scalars{

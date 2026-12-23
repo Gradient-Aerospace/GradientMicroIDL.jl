@@ -92,7 +92,7 @@ end
         # The plain-text display used by @warn should show every field name,
         # even when the logger would abbreviate a vector on its own.
         @test repr("text/plain", packet) ==
-            "Messages.Sensors.Packet (savings depend on length parameters)\n" *
+            "Messages.Sensors.Packet (possible savings depend on length parameters)\n" *
             "Suggested order: timestamp, values, enabled"
         @test repr("text/plain", envelope) ==
             "Messages.Sensors.Envelope (40 → 32 bytes)\nSuggested order: packet, tag, flag"
